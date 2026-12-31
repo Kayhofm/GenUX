@@ -79,7 +79,7 @@ let currentModel = "claude-haiku-5-5";
 
 // Set model route
 // Keep in sync with the dropdown in frontend/src/components/ControlPanel.js
-const allowedModels = ["claude-haiku-5-5", "gpt-4o-mini", "gpt-4o", "gpt-5-mini", "gpt-5-nano"];
+const allowedModels = ["claude-haiku-5-5", "claude-sonnet-5-6", "gpt-6-luna"];
 
 app.post("/api/set-model", (req, res) => {
   const { model } = req.body;
@@ -182,6 +182,7 @@ const generateContent = async (prompt, res) => {
 
       tools,
       tool_choice: "auto",
+      reasoning_effort: "none", // fast, and required for function tools on Chat Completions
       // response_format: {"type": "json_object"},
       // temperature: 0.7, // Controls randomness in the output
       // top_p: 0.9, // Controls diversity via nucleus sampling
@@ -246,6 +247,7 @@ const generateContent = async (prompt, res) => {
             const productResponse = await openai.chat.completions.create({
               model: currentModel,
               messages: productMessageList,
+              reasoning_effort: "none",
               stream: true
             });
 

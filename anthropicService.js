@@ -34,6 +34,13 @@ const yelpTool = {
     }
 };
 
+// Keep responses fast. Haiku can switch thinking off (otherwise it can spend the
+// whole token budget before any JSON); Sonnet can't, so it runs at low effort.
+const speedSettings = (model) =>
+    model.startsWith("claude-haiku")
+        ? { thinking: { type: "disabled" } }
+        : { output_config: { effort: "low" } };
+
 export async function streamClaudeResponse({
     model,
     prompt,
@@ -58,7 +65,7 @@ export async function streamClaudeResponse({
         const stream = await anthropicClient.messages.stream({
             model,
             max_tokens: 16000,
-            thinking: { type: "disabled" }, // Haiku 5.5 thinks by default and would spend the budget before any JSON
+            ...speedSettings(model),
             system: systemPrompt,
             messages: messageList,
             tools: [yelpTool],
@@ -180,7 +187,7 @@ export async function streamClaudeResponse({
                             const followUpStream = await anthropicClient.messages.stream({
                                 model,
                                 max_tokens: 16000,
-                                thinking: { type: "disabled" }, // Haiku 5.5 thinks by default and would spend the budget before any JSON
+                                ...speedSettings(model),
                                 system: systemPrompt,
                                 messages: followUpMessages,
                             });

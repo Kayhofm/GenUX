@@ -196,10 +196,8 @@ function ControlPanel({ onContentGenerated, prompt, setPrompt }) {
         <label htmlFor="model-dropdown" style={{ marginRight: '8px' }}>Model</label>
         <select id="model-dropdown" value={model} onChange={handleModelChange} style={{ padding: '6px 12px' }}>
           <option value="claude-haiku-5-5">Claude Haiku 5.5 (fast)</option>
-          <option value="gpt-4o-mini">gpt-4o-mini (fastest)</option>
-          <option value="gpt-4o">gpt-4o</option>
-          <option value="gpt-5-mini">gpt-5-mini</option>
-          <option value="gpt-5-nano">gpt-5-nano</option>
+          <option value="claude-sonnet-5-6">Claude Sonnet 5.6</option>
+          <option value="gpt-6-luna">gpt-6-luna</option>
         </select>
       </div>
 
