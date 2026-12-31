@@ -9,6 +9,7 @@ import cors from "cors";
 import { OpenAI } from "openai";
 import Anthropic from '@anthropic-ai/sdk';
 import fs from 'fs';
+import crypto from 'crypto';
 import rateLimit from 'express-rate-limit';
 import nodemailer from 'nodemailer';
 import { logInteraction, getRedisClient } from './logService.js';
@@ -63,7 +64,7 @@ const limiter = rateLimit({
     error: 'Too many requests from this IP. Please try again later.'
   },
   skip: (req, res) => {
-    return req.method === 'HEAD' || req.query.bypass === process.env.BYPASS_KEY;
+    return req.method === 'HEAD' || (!!bypassKey && req.query.bypass === bypassKey);
   }
 });
 
@@ -77,8 +78,14 @@ let imgID = 1000;
 let currentModel = "claude-haiku-5-5";
 
 // Set model route
+// Keep in sync with the dropdown in frontend/src/components/ControlPanel.js
+const allowedModels = ["claude-haiku-5-5", "gpt-4o-mini", "gpt-4o", "gpt-5-mini", "gpt-5-nano"];
+
 app.post("/api/set-model", (req, res) => {
   const { model } = req.body;
+  if (!allowedModels.includes(model)) {
+    return res.status(400).json({ error: "Unknown model" });
+  }
   currentModel = model;
   console.log("Model updated to:", model);
   res.json({ success: true, model });
@@ -444,22 +451,6 @@ app.get("/api/generate", async (req, res) => {
   await generateContent(prompt, res);
 });
 
-app.post("/api/generate-image", async (req, res) => {
-  const { prompt } = req.body;
-
-  if (!prompt) {
-    return res.status(400).json({ error: "Prompt is required" });
-  }
-
-  try {
-    const imageUrl = await generateImage(prompt);
-    res.status(200).json({ imageUrl, message: "Image generated successfully!" });
-  } catch (error) {
-    console.error("Error generating image:", error.message);
-    res.status(500).json({ error: "Failed to generate image" });
-  }
-});
-
 app.post("/api/button-click", async (req, res) => {
   const { content, ID } = req.body;
   console.log("Button click attempted with content:", JSON.stringify(content), "and ID:", ID);
@@ -518,37 +509,16 @@ imageEventEmitter.on("newImage", (imageUrl, imgEventID) => {
   });
 });
 
-// Endpoint to generate an image
-app.post("/api/images/generate", async (req, res) => {
-  const { prompt } = req.body;
-
-  if (!prompt) {
-    return res.status(400).json({ error: "Prompt is required" });
-  }
-
-  try {
-    const imageUrl = await generateImage(prompt);
-    res.status(200).json({ imageUrl });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+const commentLimiter = rateLimit({
+  windowMs: 24 * 60 * 60 * 1000,
+  max: 10,
+  message: { error: 'Too many comments from this IP. Please try again later.' },
 });
 
-// New endpoint to update model
-app.post("/api/set-model", (req, res) => {
-  const { model } = req.body;
-  if (!model) {
-    return res.status(400).json({ error: "Model is required" });
-  }
-  currentModel = model;
-  console.log("Model updated to:", currentModel);
-  res.status(200).json({ message: "Model updated", model: currentModel });
-});
-
-app.post("/api/comment", (req, res) => {
+app.post("/api/comment", commentLimiter, (req, res) => {
   const { comment } = req.body;
 
-  if (!comment || comment.trim() === "") {
+  if (typeof comment !== "string" || comment.trim() === "" || comment.length > 5000) {
     return res.status(400).json({ error: "Comment is required" });
   }
 
@@ -608,8 +578,27 @@ async function tailLines(filePath, maxLines, chunkSize = 64 * 1024) {
   }
 }
 
+const escapeHtml = (value) =>
+  String(value ?? "").replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+
+// The log viewer is off unless LOGS_PASSWORD is set; any user name works.
+function requireLogsPassword(req, res, next) {
+  const password = process.env.LOGS_PASSWORD;
+  if (!password) return res.status(404).end();
+  const [scheme, encoded] = (req.headers.authorization || "").split(" ");
+  const decoded = scheme === "Basic" ? Buffer.from(encoded || "", "base64").toString() : "";
+  const given = decoded.slice(decoded.indexOf(":") + 1);
+  const hash = (v) => crypto.createHash("sha256").update(v).digest();
+  if (decoded && crypto.timingSafeEqual(hash(given), hash(password))) return next();
+  res.set("WWW-Authenticate", 'Basic realm="logs"').status(401).end();
+}
+
+const logsLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30 });
+
 // Async, paginated log viewer (newest first)
-app.get("/logs", async (req, res) => {
+app.get("/logs", logsLimiter, requireLogsPassword, async (req, res) => {
   const page = Math.max(parseInt(req.query.page || '1', 10), 1);
   const pageSize = Math.min(Math.max(parseInt(req.query.pageSize || '300', 10), 50), 1000);
   const useRedis = !!process.env.REDIS_URL || process.env.USE_REDIS === '1';
@@ -634,12 +623,12 @@ app.get("/logs", async (req, res) => {
           try { resultFormatted = JSON.stringify(JSON.parse(entry.result), null, 2); } catch { resultFormatted = entry.result || "(No result)"; }
           return `
             <div class="entry">
-              <p><strong>${new Date(entry.timestamp).toLocaleString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true })}</strong> | <code>${entry.type}</code> | <code>${entry.model}</code> | IP: ${entry.ip}</p>
-              <p><strong>${entry.type === "comment" ? "Comment" : "Prompt"}:</strong> ${entry.prompt}</p>
+              <p><strong>${new Date(entry.timestamp).toLocaleString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true })}</strong> | <code>${escapeHtml(entry.type)}</code> | <code>${escapeHtml(entry.model)}</code> | IP: ${escapeHtml(entry.ip)}</p>
+              <p><strong>${entry.type === "comment" ? "Comment" : "Prompt"}:</strong> ${escapeHtml(entry.prompt)}</p>
               ${entry.type !== "comment" ? `
                 <details>
                   <summary><strong>Result (click to expand)</strong></summary>
-                  <pre>${resultFormatted}</pre>
+                  <pre>${escapeHtml(resultFormatted)}</pre>
                 </details>
               ` : ""}
             </div>
@@ -650,7 +639,7 @@ app.get("/logs", async (req, res) => {
         }
       }).join('\n');
     } catch (e) {
-      entries = `<p>Redis unavailable: ${e.message}</p>`;
+      entries = `<p>Redis unavailable: ${escapeHtml(e.message)}</p>`;
     }
   } else {
     const needed = page * pageSize;
@@ -666,12 +655,12 @@ app.get("/logs", async (req, res) => {
         try { resultFormatted = JSON.stringify(JSON.parse(entry.result), null, 2); } catch { resultFormatted = entry.result || "(No result)"; }
         return `
           <div class="entry">
-            <p><strong>${new Date(entry.timestamp).toLocaleString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true })}</strong> | <code>${entry.type}</code> | <code>${entry.model}</code> | IP: ${entry.ip}</p>
-            <p><strong>${entry.type === "comment" ? "Comment" : "Prompt"}:</strong> ${entry.prompt}</p>
+            <p><strong>${new Date(entry.timestamp).toLocaleString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true })}</strong> | <code>${escapeHtml(entry.type)}</code> | <code>${escapeHtml(entry.model)}</code> | IP: ${escapeHtml(entry.ip)}</p>
+            <p><strong>${entry.type === "comment" ? "Comment" : "Prompt"}:</strong> ${escapeHtml(entry.prompt)}</p>
             ${entry.type !== "comment" ? `
               <details>
                 <summary><strong>Result (click to expand)</strong></summary>
-                <pre>${resultFormatted}</pre>
+                <pre>${escapeHtml(resultFormatted)}</pre>
               </details>
             ` : ""}
           </div>
