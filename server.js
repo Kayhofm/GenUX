@@ -10,7 +10,7 @@ import { OpenAI } from "openai";
 import Anthropic from '@anthropic-ai/sdk';
 import fs from 'fs';
 import crypto from 'crypto';
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import nodemailer from 'nodemailer';
 import { logInteraction, getRedisClient } from './logService.js';
 import { streamClaudeResponse } from './anthropicService.js';
