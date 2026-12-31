@@ -45,8 +45,12 @@ const generateImage = async (imgID, columns, prompt) => {
 
     return imageUrl;
   } catch (error) {
-    console.error("Error generating image:", error.message);
-    throw new Error("Failed to generate image");
+    // Don't rethrow: callers don't await this, so a rejection would crash the server.
+    console.error("Error generating image:", error.status, error.message, JSON.stringify(error.body));
+    const fallbackUrl = "/img/default-image.png";
+    imageStore[imgID] = fallbackUrl;
+    imageEventEmitter.emit("newImage", fallbackUrl, imgID);
+    return fallbackUrl;
   }
 };
 
