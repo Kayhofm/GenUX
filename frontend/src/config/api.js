@@ -1,6 +1,6 @@
 // frontend/src/config/api.js
 const API_CONFIG = {
-  BASE_URL: process.env.NODE_ENV === 'production' 
+  BASE_URL: import.meta.env.PROD 
     ? 'https://genux-production.up.railway.app'
     : 'http://localhost:4000',
   
